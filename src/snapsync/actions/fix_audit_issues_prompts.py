@@ -208,7 +208,10 @@ def run_timezone_offset_fix(
             errors += 1
             logger.error(f"Could not update timezone for {fix.path.name}: {exc}")
 
-    _print_timezone_fix_result(updated_fixes, settings)
+    _print_timezone_fix_result(
+        updated_fixes, settings,
+        original_times={fix.path: fix.selected_datetime for fix in selected_fixes},
+    )
     return 0 if errors == 0 else 1
 
 
@@ -289,7 +292,9 @@ def _missing_offset_fixes(fixes: list[TimezoneFix]) -> list[TimezoneFix]:
     return [fix for fix in fixes if fix.current_offset == "(none)"]
 
 
-def _print_timezone_fix_result(fixes: list[TimezoneFix], settings: Settings) -> None:
+def _print_timezone_fix_result(
+    fixes: list[TimezoneFix], settings: Settings, *, original_times: dict[Path, datetime],
+) -> None:
     if settings.dry_run:
         print_section_heading("Dry Run Timezone Offset Preview")
         print("DRY RUN: no metadata was written.")
@@ -312,8 +317,12 @@ def _print_timezone_fix_result(fixes: list[TimezoneFix], settings: Settings) -> 
     rows = [
         [
             fix.path.name,
-            format_display_date(fix.selected_datetime),
-            fix.selected_datetime.strftime("%H:%M:%S"),
+            (yellow(format_display_date(fix.selected_datetime))
+             if fix.selected_datetime.date() != original_times[fix.path].date()
+             else format_display_date(fix.selected_datetime)),
+            (yellow(fix.selected_datetime.strftime("%H:%M:%S"))
+             if fix.selected_datetime.time() != original_times[fix.path].time()
+             else fix.selected_datetime.strftime("%H:%M:%S")),
             fix.timestamp_field,
             yellow(fix.expected_offset),
             fix.device_name,

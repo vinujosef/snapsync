@@ -90,18 +90,23 @@ class FixAuditIssuesTests(unittest.TestCase):
                     self.assertNotIn("missing.JPG", output.getvalue())
 
     def test_custom_timezone_adjusts_capture_time_and_date_after_confirmation(self):
-        for dry_run, confirmation in [(False, "yes"), (True, "yes"), (False, "no")]:
-            with self.subTest(dry_run=dry_run, confirmation=confirmation), TemporaryDirectory() as temp_dir:
+        for dry_run, confirmation, hour in [
+            (dry_run, confirmation, hour)
+            for dry_run, confirmation in [(False, "yes"), (True, "yes"), (False, "no")]
+            for hour in [0, 16]
+        ]:
+            with self.subTest(dry_run=dry_run, confirmation=confirmation, hour=hour), TemporaryDirectory() as temp_dir:
                 root = Path(temp_dir)
                 photo = root / "match.JPG"
                 other = root / "other.JPG"
                 for file in [photo, other]:
                     file.write_bytes(b"photo")
                 metadata = Metadata(
-                    selected_datetime=datetime(2025, 12, 18, 0, 30),
+                    selected_datetime=datetime(2025, 12, 18, hour, 30),
                     timestamp_field="DateTimeOriginal", device_name="Canon",
                     quality="metadata", timezone_offset="+02:00",
                 )
+                expected = datetime(2025, 12, 17, 23, 30) if hour == 0 else datetime(2025, 12, 18, 15, 30)
                 output = StringIO()
                 settings = _settings(root, dry_run=dry_run)
                 with (
@@ -117,13 +122,23 @@ class FixAuditIssuesTests(unittest.TestCase):
                     self.assertEqual(run_audit_issue_fix(root, settings), 0)
                 write_offset.assert_not_called()
                 if not dry_run and confirmation == "yes":
-                    write.assert_called_once_with(photo, datetime(2025, 12, 17, 23, 30), "+01:00", settings)
-                    verify.assert_called_once_with(photo, datetime(2025, 12, 17, 23, 30), "+01:00", settings)
+                    write.assert_called_once_with(photo, expected, "+01:00", settings)
+                    verify.assert_called_once_with(photo, expected, "+01:00", settings)
                 else:
                     write.assert_not_called()
                     verify.assert_not_called()
-                self.assertIn("23:30:00", output.getvalue())
-                self.assertIn("17-12-2025", output.getvalue())
+                if confirmation == "yes":
+                    result = output.getvalue().split(
+                        "Dry Run Timezone Offset Preview" if dry_run else "Updated Timezone Offsets"
+                    )[-1]
+                    self.assertIn(_yellow(expected.strftime("%H:%M:%S")), result)
+                    self.assertIn(_yellow("+01:00"), result)
+                    date = expected.strftime("%d-%m-%Y")
+                    if hour == 0:
+                        self.assertIn(_yellow(date), result)
+                    else:
+                        self.assertIn(date, result)
+                        self.assertNotIn(_yellow(date), result)
                 self.assertNotIn("other.JPG", output.getvalue())
 
     def test_custom_timezone_cannot_adjust_time_without_current_offset(self):

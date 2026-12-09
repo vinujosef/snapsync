@@ -37,7 +37,7 @@ class FixAuditIssuesTests(unittest.TestCase):
                 with (
                     patch("snapsync.actions.fix_audit_issues.read_metadata_batch_or_fallback", return_value=metadata_by_path),
                     patch("sys.stdin.isatty", return_value=True),
-                    patch("builtins.input", side_effect=["3", "4", "+05:30", confirmation]),
+                    patch("builtins.input", side_effect=["3", "4", "", "+05:30", "1", confirmation]),
                     patch("snapsync.actions.fix_audit_issues_prompts.write_timezone_offset") as write,
                     patch("snapsync.actions.fix_audit_issues_prompts.verify_timezone_offset") as verify,
                     redirect_stdout(output),
@@ -52,6 +52,102 @@ class FixAuditIssuesTests(unittest.TestCase):
                     self.assertEqual(call.args[1], "+05:30")
                 self.assertIn("Recorded date and clock time stay unchanged", output.getvalue())
 
+    def test_custom_timezone_filters_current_offset_without_changing_capture_time(self):
+        for current_offset, expected_result, expected_count in [
+            ("+02:00", 0, 1), ("+09:00", 0, 0), ("invalid", 1, 0),
+        ]:
+            with self.subTest(current_offset=current_offset), TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                files = [root / name for name in ["match.JPG", "already.JPG", "missing.JPG"]]
+                capture_time = datetime(2025, 12, 18, 12, 47, 41)
+                metadata_by_path = {}
+                for photo, offset in zip(files, ["+02:00", "+01:00", None]):
+                    photo.write_bytes(b"photo")
+                    metadata_by_path[photo] = Metadata(
+                        selected_datetime=capture_time, timestamp_field="DateTimeOriginal",
+                        device_name="Canon EOS M50", quality="metadata", timezone_offset=offset,
+                    )
+                output = StringIO()
+                settings = _settings(root, dry_run=False)
+                with (
+                    patch("snapsync.actions.fix_audit_issues.read_metadata_batch_or_fallback", return_value=metadata_by_path),
+                    patch("sys.stdin.isatty", return_value=True),
+                    patch("builtins.input", side_effect=["3", "4", current_offset, "+01:00", "1", "yes"]),
+                    patch("snapsync.actions.fix_audit_issues_prompts.write_timezone_offset") as write,
+                    patch("snapsync.actions.fix_audit_issues_prompts.verify_timezone_offset") as verify,
+                    patch("snapsync.actions.fix_audit_issues_prompts.write_datetime") as write_datetime,
+                    redirect_stdout(output),
+                ):
+                    self.assertEqual(run_audit_issue_fix(root, settings), expected_result)
+                self.assertEqual(write.call_count, expected_count)
+                self.assertEqual(verify.call_count, expected_count)
+                write_datetime.assert_not_called()
+                if expected_count:
+                    write.assert_called_once_with(files[0], "+01:00", settings)
+                    verify.assert_called_once_with(files[0], "+01:00", settings)
+                    self.assertIn("12:47:41", output.getvalue())
+                    self.assertNotIn("already.JPG", output.getvalue())
+                    self.assertNotIn("missing.JPG", output.getvalue())
+
+    def test_custom_timezone_adjusts_capture_time_and_date_after_confirmation(self):
+        for dry_run, confirmation in [(False, "yes"), (True, "yes"), (False, "no")]:
+            with self.subTest(dry_run=dry_run, confirmation=confirmation), TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                photo = root / "match.JPG"
+                other = root / "other.JPG"
+                for file in [photo, other]:
+                    file.write_bytes(b"photo")
+                metadata = Metadata(
+                    selected_datetime=datetime(2025, 12, 18, 0, 30),
+                    timestamp_field="DateTimeOriginal", device_name="Canon",
+                    quality="metadata", timezone_offset="+02:00",
+                )
+                output = StringIO()
+                settings = _settings(root, dry_run=dry_run)
+                with (
+                    patch("snapsync.actions.fix_audit_issues.read_metadata_batch_or_fallback",
+                          return_value={photo: metadata, other: replace_metadata(metadata, timezone_offset="+01:00")}),
+                    patch("sys.stdin.isatty", return_value=True),
+                    patch("builtins.input", side_effect=["3", "4", "+02:00", "+01:00", "2", confirmation]),
+                    patch("snapsync.actions.fix_audit_issues_prompts.write_timezone_offset") as write_offset,
+                    patch("snapsync.actions.fix_audit_issues_prompts.write_datetime") as write,
+                    patch("snapsync.actions.fix_audit_issues_prompts.verify_datetime") as verify,
+                    redirect_stdout(output),
+                ):
+                    self.assertEqual(run_audit_issue_fix(root, settings), 0)
+                write_offset.assert_not_called()
+                if not dry_run and confirmation == "yes":
+                    write.assert_called_once_with(photo, datetime(2025, 12, 17, 23, 30), "+01:00", settings)
+                    verify.assert_called_once_with(photo, datetime(2025, 12, 17, 23, 30), "+01:00", settings)
+                else:
+                    write.assert_not_called()
+                    verify.assert_not_called()
+                self.assertIn("23:30:00", output.getvalue())
+                self.assertIn("17-12-2025", output.getvalue())
+                self.assertNotIn("other.JPG", output.getvalue())
+
+    def test_custom_timezone_cannot_adjust_time_without_current_offset(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            photo = root / "missing.JPG"
+            photo.write_bytes(b"photo")
+            metadata = Metadata(
+                selected_datetime=datetime(2025, 12, 18, 12),
+                timestamp_field="DateTimeOriginal", device_name="Canon",
+                quality="metadata", timezone_offset=None,
+            )
+            with (
+                patch("snapsync.actions.fix_audit_issues.read_metadata_batch_or_fallback", return_value={photo: metadata}),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("builtins.input", side_effect=["3", "4", "", "+01:00", "2"]),
+                patch("snapsync.actions.fix_audit_issues_prompts.write_datetime") as write,
+                patch("snapsync.actions.fix_audit_issues_prompts.write_timezone_offset") as write_offset,
+                redirect_stdout(StringIO()),
+            ):
+                self.assertEqual(run_audit_issue_fix(root, _settings(root, dry_run=False)), 1)
+            write.assert_not_called()
+            write_offset.assert_not_called()
+
     def test_custom_timezone_available_without_audit_issues(self):
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -65,7 +161,7 @@ class FixAuditIssuesTests(unittest.TestCase):
             with (
                 patch("snapsync.actions.fix_audit_issues.read_metadata_batch_or_fallback", return_value={photo: metadata}),
                 patch("sys.stdin.isatty", return_value=True),
-                patch("builtins.input", side_effect=["3", "4", "+05:30", "yes"]),
+                patch("builtins.input", side_effect=["3", "4", "", "+05:30", "1", "yes"]),
                 patch("snapsync.actions.fix_audit_issues_prompts.write_timezone_offset") as write,
                 patch("snapsync.actions.fix_audit_issues_prompts.verify_timezone_offset"),
                 redirect_stdout(StringIO()),
@@ -82,7 +178,7 @@ class FixAuditIssuesTests(unittest.TestCase):
             with (
                 patch("snapsync.actions.fix_audit_issues.read_metadata_batch_or_fallback", return_value={photo: _metadata_with_timezone_issue(datetime(2026, 7, 1))}),
                 patch("sys.stdin.isatty", return_value=True),
-                patch("builtins.input", side_effect=["3", "4", "+25:00"]),
+                patch("builtins.input", side_effect=["3", "4", "", "+25:00"]),
                 patch("snapsync.actions.fix_audit_issues_prompts.write_timezone_offset") as write,
                 redirect_stdout(StringIO()),
             ):

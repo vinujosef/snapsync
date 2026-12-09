@@ -46,6 +46,15 @@ and new values planned for writing are green. After confirmed repairs, snapsync
 prints a full final metadata table and highlights the changed final value in
 yellow.
 
+The timezone offset fix menu also offers "Change timezone offset". An optional current-offset filter matches scanned files exactly;
+a blank filter includes all scanned files, including those without an offset
+or audit issues. After entering the new offset, the user explicitly chooses
+to keep capture dates and times unchanged or shift them by the offset difference
+to preserve the same moment. Shifting requires a valid current offset on every
+selected file; otherwise the operation stops before writing. The preview shows
+both current and new capture dates and times when shifting, including date
+changes across midnight. Writes require confirmation.
+
 Bulk repair changes every media file in the folder. Batch repair changes only
 files that match the user's filter. Bulk and batch timezone repair both move
 the clock time by the offset difference.

@@ -63,10 +63,15 @@ q. Quit
   Repairs selected metadata issues after a preview and confirmation.
   Available fixes include timezone offset, unknown device, one-file manual
   edits, bulk repairs, and batch repairs.
-  Under `3` Fix timezone mismatch or missing offset, choose `4` to set all
-  scanned files to a custom offset such as `+05:30`, including files without
-  audit issues or an existing offset. This keeps the recorded date and clock
-  time unchanged and requires preview confirmation.
+  Under `3` Fix timezone mismatch or missing offset, choose `4` Change timezone
+  offset. Enter an existing offset, such as
+  `+02:00`, then the new offset, such as `+01:00`. Only matching files change.
+  Press Enter at the current-offset prompt to include all scanned files,
+  including files without audit issues or an existing offset. The recorded
+  date and clock time can stay unchanged, or you can adjust them to the new
+  offset to preserve the same moment (for example, `12:47 +02:00` becomes
+  `11:47 +01:00`). Adjustment requires a valid existing offset on every selected
+  file and may change the date across midnight. Writes require preview confirmation.
   Preview tables show old/current values in red and new values in green.
   After confirmed fixes, snapsync prints a full metadata result table and
   highlights the changed final value in yellow.

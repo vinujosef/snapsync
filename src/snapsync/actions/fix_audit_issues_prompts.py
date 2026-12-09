@@ -54,6 +54,7 @@ class TimezoneFixSelection:
     confirmation_marker: str = "iii."
     confirmation_step_count: str = "3 of 3"
     custom_offset: str | None = None
+    adjust_time: bool = False
 
 
 ROOT_PATH = ("snapsync",)
@@ -121,6 +122,19 @@ def run_timezone_offset_fix(
         print("No files matched that timezone offset fix mode.")
         return 0
 
+    try:
+        planned_times = {
+            fix.path: (_shift_datetime_to_offset(
+                _metadata_from_timezone_fix(fix),
+                parse_timezone_offset_minutes(fix.expected_offset),
+            ) if selection.adjust_time else fix.selected_datetime)
+            for fix in selected_fixes
+        }
+    except ValueError:
+        logger.error("Cannot adjust capture times for files without a valid current offset. "
+                     "Select a current offset to filter by, or choose to keep capture times unchanged.")
+        return 1
+
     _print_step(
         selection.preview_marker,
         "Review timezone rules and preview",
@@ -131,7 +145,8 @@ def run_timezone_offset_fix(
         _print_timezone_rules(selected_fixes)
     else:
         print_key_values([("Custom offset", selection.custom_offset)])
-        print("Recorded date and clock time stay unchanged.")
+        print("Capture times shift by the difference between the new and current offsets."
+              if selection.adjust_time else "Recorded date and clock time stay unchanged.")
     print()
     rows = [
         [
@@ -141,7 +156,7 @@ def run_timezone_offset_fix(
             fix.device_name,
             fix.current_offset,
             fix.expected_offset,
-            _action_label("update offset", settings),
+            _action_label("update time and offset" if selection.adjust_time else "update offset", settings),
             file_fingerprint(fix.path, _metadata_from_timezone_fix(fix)),
         ]
         for fix in selected_fixes
@@ -156,6 +171,12 @@ def run_timezone_offset_fix(
         "Action",
         "Fingerprint",
     ]
+    if selection.adjust_time:
+        headers[1:3] = ["Current Capture Date", "Current Capture Time"]
+        headers[3:3] = ["New Capture Date", "New Capture Time"]
+        for row, fix in zip(rows, selected_fixes):
+            row[3:3] = [format_display_date(planned_times[fix.path]),
+                        planned_times[fix.path].strftime("%H:%M:%S")]
     _print_file_table(
         headers,
         _color_preview_rows(headers, rows),
@@ -176,9 +197,13 @@ def run_timezone_offset_fix(
     for fix in selected_fixes:
         try:
             if not settings.dry_run:
-                write_timezone_offset(fix.path, fix.expected_offset, settings)
-                verify_timezone_offset(fix.path, fix.expected_offset, settings)
-            updated_fixes.append(fix)
+                if selection.adjust_time:
+                    write_datetime(fix.path, planned_times[fix.path], fix.expected_offset, settings)
+                    verify_datetime(fix.path, planned_times[fix.path], fix.expected_offset, settings)
+                else:
+                    write_timezone_offset(fix.path, fix.expected_offset, settings)
+                    verify_timezone_offset(fix.path, fix.expected_offset, settings)
+            updated_fixes.append(replace(fix, selected_datetime=planned_times[fix.path]))
         except Exception as exc:
             errors += 1
             logger.error(f"Could not update timezone for {fix.path.name}: {exc}")
@@ -197,7 +222,9 @@ def _choose_timezone_offset_fixes(
     print("1. Set only files with offset (none) to Helsinki timezone for each file date")
     print("2. Set only files with offset (none) to a custom offset")
     print("3. Change all timezone audit matches to Helsinki timezone")
-    print("4. Set all scanned files to a custom offset (keep date and clock time)")
+    print("4. Change timezone offset")
+    print("   Select files by their current offset, set a new offset,")
+    print("   then choose whether to adjust capture times.")
     print()
     print("b. Back")
     print("q. Quit")
@@ -207,26 +234,51 @@ def _choose_timezone_offset_fixes(
     if choice == "1":
         return TimezoneFixSelection(_missing_offset_fixes(fixes))
     if choice in {"2", "4"}:
+        current_offset = ""
+        if choice == "4":
+            current_offset = _step_input(
+                "ii.", "Which files should change? Enter their existing offset (e.g. +02:00). "
+                "Only files with that offset will be selected; press Enter to select all scanned files",
+                path=path, step_count="2 of 6",
+            )
+            if current_offset and parse_timezone_offset_minutes(current_offset) is None:
+                raise ValueError("current offset must use +HH:MM or -HH:MM")
         custom_offset = _step_input(
-            "ii.",
-            ("Custom offset for all scanned files (+HH:MM or -HH:MM)"
+            "iii." if choice == "4" else "ii.",
+            ("New offset (+HH:MM or -HH:MM)"
              if choice == "4" else "Custom offset for files with offset (none) (+HH:MM or -HH:MM)"),
             path=path,
-            step_count="2 of 4",
+            step_count="3 of 6" if choice == "4" else "2 of 4",
         )
         if parse_timezone_offset_minutes(custom_offset) is None:
             raise ValueError("custom offset must use +HH:MM or -HH:MM")
+        adjust_time = False
+        if choice == "4":
+            _print_step("iv.", "What should happen to capture dates and times?",
+                        path=path, step_count="4 of 6")
+            print("1. Keep capture dates and times unchanged (correct only the offset tag)")
+            print("2. Adjust capture times to the new offset (preserve the same moment)")
+            print("   Example: 12:47:41 +02:00 becomes 11:47:41 +01:00; dates may change at midnight.")
+            print("   To adjust capture times, every selected file must already have a timezone offset.")
+            time_choice = input("> ").strip()
+            if time_choice in {"b", "q"}:
+                return None
+            if time_choice not in {"1", "2"}:
+                raise ValueError("choose 1 to keep capture times or 2 to adjust them")
+            adjust_time = time_choice == "2"
         return TimezoneFixSelection(
             [
                 replace(fix, expected_offset=custom_offset)
                 for fix in ((all_files if all_files is not None else fixes)
                             if choice == "4" else _missing_offset_fixes(fixes))
+                if not current_offset or fix.current_offset == current_offset
             ],
-            preview_marker="iii.",
-            preview_step_count="3 of 4",
-            confirmation_marker="iv.",
-            confirmation_step_count="4 of 4",
+            preview_marker="v." if choice == "4" else "iii.",
+            preview_step_count="5 of 6" if choice == "4" else "3 of 4",
+            confirmation_marker="vi." if choice == "4" else "iv.",
+            confirmation_step_count="6 of 6" if choice == "4" else "4 of 4",
             custom_offset=custom_offset,
+            adjust_time=adjust_time,
         )
     if choice == "3":
         return TimezoneFixSelection(fixes)

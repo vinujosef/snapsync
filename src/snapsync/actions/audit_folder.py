@@ -168,6 +168,7 @@ def _print_rules_section(metadata_by_path: dict[Path, Metadata]) -> None:
         label, separator, detail = helsinki_rule_line(year).partition(": ")
         print(f"{muted(label + separator)}{detail}")
     print_key_values([("Timestamp priority", " > ".join(TIMESTAMP_FIELDS))])
+    print_key_values([("Sort order", "Oldest capture first; matching timestamps sorted by filename (A–Z).")])
 
 
 def _print_issues_section(

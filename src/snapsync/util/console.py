@@ -208,7 +208,7 @@ def print_grouped_table(headers: list[str], rows: list[list[str]], group_values:
     previous_group: str | None = None
     for index, row in enumerate(rows):
         current_group = group_values[index]
-        if previous_group is not None and current_group != previous_group:
+        if index > 0 and (index % 50 == 0 or current_group != previous_group):
             _emit(muted(TABLE_SEPARATOR * row_width))
         _emit(format_table_row(row, widths))
         previous_group = current_group
@@ -221,7 +221,7 @@ def _print_rich_table(
     group_values: list[str] | None = None,
 ) -> None:
     table = Table(
-        box=box.SIMPLE_HEAD,
+        box=box.Box("    \n    \n ───\n    \n ───\n    \n    \n    \n"),
         header_style="bold cyan",
         show_edge=False,
         show_lines=False,
@@ -234,7 +234,7 @@ def _print_rich_table(
     for index, row in enumerate(rows):
         if group_values is not None:
             current_group = group_values[index]
-            if previous_group is not None and current_group != previous_group:
+            if index > 0 and (index % 50 == 0 or current_group != previous_group):
                 table.add_section()
             previous_group = current_group
         table.add_row(*[Text.from_ansi(value) for value in row])
